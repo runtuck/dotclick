@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0
+
+- Updates, like Desk Deck: Dotclick checks GitHub for a new version once a day (switch it off in Dotclick > Check for Updates…) and shows **Update Available** in the menu and the panel. **Update to X…** downloads the release, checks its checksum, bundle id, version and signature, replaces Dotclick and restarts. Nothing installs without your click.
+- After an update, Dotclick explains how to switch Accessibility on again (macOS resets it for every new version of an app without a paid developer certificate).
+- The only network request Dotclick makes is this update check.
+
 ## 1.0.0
 
 First public release.

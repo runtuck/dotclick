@@ -9,7 +9,7 @@
 // Stop: the Stop button, Control+Option+S from any app, closing the panel, or moving the mouse
 // into the top-left corner of a screen (failsafe).
 //
-// Privacy: no network code at all. Settings live in UserDefaults only.
+// Privacy: the only network use is the update check (Updates.swift). Settings live in UserDefaults only.
 
 import AppKit
 import ApplicationServices
@@ -154,6 +154,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
     var chromeScripts: [Int: NSAppleScript] = [:] // dot index -> compiled page click, for this run
     var manualAXSet: Set<pid_t> = []
     var hotKeyOK = true
+    let updates = UpdatesController()
+    let updateMenuItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let updateLink = NSButton(title: "", target: nil, action: nil)
 
     var dotsMode: Bool { targetPopup.indexOfSelectedItem == 1 }
     var perDot: Bool { dotsMode && perDotBox.state == .on }
@@ -171,7 +174,15 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
         if Snapshot.requested { Snapshot.runIfRequested(self); return }
         #endif
         registerHotKey()
-        checkAccessibility(prompt: true)
+        updates.onChange = { [weak self] in self?.updateUpdateUI() }
+        updates.willInstall = { [weak self] in
+            guard let self, self.running else { return }
+            self.stop("Stopped: updating")
+        }
+        let explained = updates.afterUpdateNotice()
+        checkAccessibility(prompt: !explained)
+        updates.start()
+        updateUpdateUI()
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
@@ -204,6 +215,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
 
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About \(appName)", action: #selector(showAbout), keyEquivalent: "").target = self
+        appMenu.addItem(withTitle: "Check for Updates\u{2026}", action: #selector(UpdatesController.checkNow), keyEquivalent: "").target = updates
+        updateMenuItem.target = updates
+        updateMenuItem.action = #selector(UpdatesController.showWindow)
+        updateMenuItem.isHidden = true
+        appMenu.addItem(updateMenuItem)
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide \(appName)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let others = appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
@@ -248,7 +264,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
 
     @objc func showAbout() {
         let credits = NSAttributedString(
-            string: "A free, open source auto clicker for Mac.\nNo network, no accounts, no tracking.\nMIT License.",
+            string: "A free, open source auto clicker for Mac.\nNo accounts, no tracking. Its only network use is the update check.\nMIT License.",
             attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
         NSApp.activate(ignoringOtherApps: true)
         NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
@@ -260,6 +276,20 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
         case #selector(removeDot): return dotsMode && !running && !dots.isEmpty
         default: return true
         }
+    }
+
+    // Shows "Update Available" in the app menu and a small button in the panel.
+    func updateUpdateUI() {
+        let on = updates.available
+        updateMenuItem.isHidden = !on
+        updateLink.isHidden = !on
+        if on {
+            updateMenuItem.attributedTitle = NSAttributedString(string: "Update Available: \(updates.latest)\u{2026}",
+                attributes: [.font: NSFontManager.shared.convert(NSFont.menuFont(ofSize: 0), toHaveTrait: .boldFontMask)])
+            updateLink.title = "Update available: \(updates.latest)"
+            updateLink.setAccessibilityLabel("Update available, version \(updates.latest). Opens the Updates window")
+        }
+        fitPanel()
     }
 
     // MARK: Hotkey and permission
@@ -403,6 +433,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
 
         for f in interval.fields + delay.fields + [countField] { f.delegate = self }
 
+        updateLink.bezelStyle = .inline
+        updateLink.controlSize = .small
+        updateLink.target = updates
+        updateLink.action = #selector(UpdatesController.showWindow)
+        updateLink.isHidden = true
+
         let clicksHint = NSTextField(labelWithString: "0 = until stopped")
         clicksHint.textColor = .secondaryLabelColor
         clicksHint.font = .systemFont(ofSize: 11)
@@ -430,6 +466,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
             dotIntervalStack,
             toggleButton,
             status,
+            updateLink,
         ])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -1012,6 +1049,33 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
         dots.forEach { $0.orderOut(nil) }
     }
 }
+
+#if DEBUG
+// Debug builds only: run the real update check and download against GitHub without any UI,
+// installing into a copy of the app you name. Never in release builds.
+//   .build/debug/Dotclick --update-selftest 1.0.0 /tmp/copy/Dotclick.app
+if let i = CommandLine.arguments.firstIndex(of: "--update-selftest"), i + 2 < CommandLine.arguments.count {
+    let current = CommandLine.arguments[i + 1], target = URL(fileURLWithPath: CommandLine.arguments[i + 2])
+    let done = DispatchSemaphore(value: 0)
+    Task {
+        do {
+            let engine = UpdateEngine()
+            let r = try await engine.latest()
+            print("latest \(r.version) newer-than-\(current): \(Version.isNewer(r.version, than: current))")
+            print("zip \(r.zip)\nsha \(r.checksum)\npage \(r.page)")
+            let newApp = try await engine.prepare(r, currentVersion: current, currentApp: target)
+            print("verified \(newApp.path)")
+            try UpdateEngine.install(newApp, over: target)
+            print("installed into \(target.path)")
+        } catch {
+            print("error: \((error as? UpdateError)?.message ?? "\(error)")")
+        }
+        done.signal()
+    }
+    done.wait()
+    exit(0)
+}
+#endif
 
 let app = NSApplication.shared
 let controller = Controller()

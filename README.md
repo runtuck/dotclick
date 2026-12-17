@@ -11,7 +11,8 @@ A free auto clicker for Mac. Click where your cursor is, or drop numbered dots a
 - **Interval and delay** in hours, minutes, seconds and milliseconds. **Clicks** stops after a set number (0 means until you stop it).
 - **Left, right or double click.**
 - **Stops when you need it to:** Control+Option+S from any app, the Stop button, closing the panel, or the failsafe corner (below).
-- Small, native, and private: no network access, no account, no tracking.
+- **Updates itself** when you click Update, and checks for new versions once a day (you can turn that off).
+- Small, native, and private: no account, no tracking. The only thing it ever sends over the internet is the update check.
 
 Requires macOS 13 Ventura or later. Runs natively on Apple silicon and Intel.
 
@@ -80,13 +81,29 @@ When you are done, turn it back off in Chrome: **View > Developer > Allow JavaSc
 
 Clicks made by a script are marked as untrusted by the browser (`isTrusted` is false), so some sites ignore them anyway. Edge and Brave work the same way.
 
+## Updates
+
+Dotclick checks GitHub for a new release once a day and tells you when one is out: **Update Available** appears in the Dotclick menu and at the bottom of the panel. Nothing is installed until you click **Update**. You can check by hand any time with **Dotclick > Check for Updates…**, and turn the daily check off in that window (**Check for updates automatically (once a day)**).
+
+When you click **Update to X…**, Dotclick:
+
+1. downloads the new release zip and its checksum file from this repository's GitHub release,
+2. refuses to install if the zip does not match its checksum, if it is not Dotclick, if it is not newer, or if its code signature is broken,
+3. replaces itself where it is (normally Applications) and restarts.
+
+If Dotclick can't write to its folder, it says so and links to the release page so you can update by hand.
+
+What the checks do and don't cover: the checksum catches a broken or incomplete download, and the bundle id, version and signature checks make sure it really is a newer Dotclick. They all come from this repository's GitHub release, so they trust whoever can publish releases here, the same as downloading the zip by hand. A file the app downloads itself does not get the "downloaded from the internet" flag, so macOS does not show the Open Anyway prompt again after an update.
+
+**After an update, switch Accessibility on again.** Dotclick is free and has no paid Apple developer certificate, so macOS treats every new version as a new app and its Accessibility switch stops working. Dotclick explains this the first time it opens after an update and opens the right page. In **System Settings > Privacy & Security > Accessibility**, turn Dotclick off and on again. If it still says it needs Accessibility, select Dotclick, click the minus button to remove it, then quit and reopen Dotclick and allow it.
+
 ## Privacy
 
 Dotclick is private by design.
 
-- It runs entirely on your Mac. It contains no networking code and never connects to the internet.
+- It runs entirely on your Mac. Its only network request is the update check: one HTTPS request to `api.github.com` for this repository's latest release, plus the download from `github.com` when you click Update. It sends nothing about you or your Mac (no account, no identifiers, no cookies). Turn the daily check off and it makes no requests at all unless you click **Check Now**.
 - No account, no analytics, no telemetry, no crash reporting.
-- Its only saved data is your settings and dot positions, in the standard macOS preferences file for `io.github.runtuck.dotclick`.
+- Its only saved data is your settings, dot positions and the last update check result, in the standard macOS preferences file for `io.github.runtuck.dotclick`.
 - It asks for exactly one permission, Accessibility, which macOS requires for any app that clicks for you. Automation (control of Chrome) is only requested if you turn on Chrome page clicks.
 
 ## Uninstall
