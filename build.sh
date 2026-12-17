@@ -15,7 +15,7 @@ cd "$(dirname "$0")"
 
 NAME=Dotclick
 BUNDLE_ID=io.github.runtuck.dotclick
-VERSION=${VERSION:-1.1.0}
+VERSION=${VERSION:-1.1.1}
 BUILD_NUMBER=${BUILD_NUMBER:-1}
 IDENTITY=${DOTCLICK_SIGN_IDENTITY:--}
 APP=build/$NAME.app

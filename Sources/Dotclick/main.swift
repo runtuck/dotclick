@@ -36,7 +36,7 @@ final class DotView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let r = bounds.insetBy(dx: 2, dy: 2)
         let circle = NSBezierPath(ovalIn: r)
-        NSColor.systemRed.withAlphaComponent(0.78).setFill()
+        Brand.accent.withAlphaComponent(0.85).setFill()
         circle.fill()
         NSColor.white.setStroke()
         circle.lineWidth = 2
@@ -70,7 +70,7 @@ func makeDotWindow(number: Int, origin: NSPoint) -> NSPanel {
     w.isMovableByWindowBackground = true
     w.hidesOnDeactivate = false
     w.isReleasedWhenClosed = false
-    w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    w.collectionBehavior = WindowPolicy.floating(overFullScreen: UserDefaults.standard.bool(forKey: WindowPolicy.overFullScreenKey))
     return w
 }
 
@@ -129,7 +129,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
     let removeDotButton = NSButton(title: "Remove Dot", target: nil, action: nil)
     let toggleButton = NSButton(title: "Start", target: nil, action: nil)
     let status = NSTextField(wrappingLabelWithString: "Ready")
+    // Shown only after the user tries to click without Accessibility: reason + settings button.
+    let accessNote = NSTextField(wrappingLabelWithString: Brand.accessibilityReason)
+    let accessButton = NSButton(title: "Open Accessibility Settings\u{2026}", target: nil, action: nil)
+    var accessRow: NSView!
     let freeCursorBox = NSButton(checkboxWithTitle: "Keep cursor free", target: nil, action: nil)
+    let fullScreenBox = NSButton(checkboxWithTitle: "Show panel and dots over full-screen apps", target: nil, action: nil)
     let perDotBox = NSButton(checkboxWithTitle: "Interval per dot", target: nil, action: nil)
     let chromeBox = NSButton(checkboxWithTitle: "Chrome page clicks (advanced)", target: nil, action: nil)
     let chromeWarning = NSTextField(wrappingLabelWithString:
@@ -168,7 +173,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
         buildMenu()
         buildPanel()
         loadDots()
-        if dotsMode && dots.isEmpty { addDot() }
+        if dotsMode && dots.isEmpty { addFirstDot(moment: .launch) }
         updateTargetUI()
         #if DEBUG
         if Snapshot.requested { Snapshot.runIfRequested(self); return }
@@ -179,10 +184,16 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
             guard let self, self.running else { return }
             self.stop("Stopped: updating")
         }
-        let explained = updates.afterUpdateNotice()
-        checkAccessibility(prompt: !explained)
+        // No permission prompt at launch: the panel opens ready to use, and Accessibility is
+        // asked for in context, the first time the user presses Start.
+        _ = updates.afterUpdateNotice()
+        if !AXIsProcessTrusted() && accessRow.isHidden {
+            setStatus("Ready. Press Start to begin clicking.", .info)
+        }
         updates.start()
         updateUpdateUI()
+        watchFullScreen()
+        updateFullScreenVisibility()
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
@@ -267,7 +278,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
             string: "A free, open source auto clicker for Mac.\nNo accounts, no tracking. Its only network use is the update check.\nMIT License.",
             attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
         NSApp.activate(ignoringOtherApps: true)
+        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
         NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+        // Keep About on the normal desktop, never over a full-screen app.
+        for w in NSApp.windows where !before.contains(ObjectIdentifier(w)) || String(describing: type(of: w)).contains("About") {
+            w.collectionBehavior = WindowPolicy.settings
+        }
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -282,7 +298,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
     func updateUpdateUI() {
         let on = updates.available
         updateMenuItem.isHidden = !on
-        updateLink.isHidden = !on
+        updateLink.title = on ? "Update available: \(updates.latest)" : "Check for Updates\u{2026}"
+        updateLink.contentTintColor = on ? Brand.accentText : nil
+        updateLink.image = NSImage(systemSymbolName: on ? "arrow.down.circle.fill" : "arrow.triangle.2.circlepath",
+                                   accessibilityDescription: nil)
+        if !on { updateLink.setAccessibilityLabel("Check for updates. Opens the Updates window") }
         if on {
             updateMenuItem.attributedTitle = NSAttributedString(string: "Update Available: \(updates.latest)\u{2026}",
                 attributes: [.font: NSFontManager.shared.convert(NSFont.menuFont(ofSize: 0), toHaveTrait: .boldFontMask)])
@@ -320,17 +340,43 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
         return hotKeyOK ? "\(word)  \u{2303}\u{2325}S" : word
     }
 
-    // Asks once at launch, then polls until granted so no relaunch is needed.
-    func checkAccessibility(prompt: Bool) {
+    /// Called when an action needs Accessibility and it isn't on: explains why in the panel,
+    /// shows the system prompt once (which also lists Dotclick in Settings), then watches for the
+    /// switch so no relaunch is needed. Returns true when Accessibility is already on.
+    @discardableResult
+    func needAccessibility(_ moment: AccessPolicy.Moment = .start) -> Bool {
+        let trusted = AXIsProcessTrusted()
+        guard AccessPolicy.shouldAsk(at: moment, trusted: trusted) else { accessRow.isHidden = true; return trusted }
+        accessRow.isHidden = false
+        setStatus("Turn on Dotclick in Privacy & Security \u{203A} Accessibility, then press Start again.", .warning)
+        if AccessPolicy.shouldShowSystemPrompt(at: moment, trusted: trusted,
+                                               askedBefore: UserDefaults.standard.bool(forKey: "askedAccessibility")) {
+            UserDefaults.standard.set(true, forKey: "askedAccessibility")
+            let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+            _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+        }
+        watchAccessibility()
+        return false
+    }
+
+    @objc func openAccessibilitySettings() {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        if AXIsProcessTrustedWithOptions([key: prompt] as CFDictionary) { return }
-        setStatus("Needs Accessibility: System Settings \u{203A} Privacy & Security \u{203A} Accessibility", .warning)
+        _ = AXIsProcessTrustedWithOptions([key: false] as CFDictionary)
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+        watchAccessibility()
+    }
+
+    func watchAccessibility() {
         trustPoll?.invalidate()
+        let until = Date().addingTimeInterval(600) // stop looking after 10 minutes; asking again restarts it
         trustPoll = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] t in
-            guard let self, AXIsProcessTrusted() else { return }
+            guard let self else { t.invalidate(); return }
+            if Date() > until { t.invalidate(); self.trustPoll = nil; return }
+            guard AXIsProcessTrusted() else { return }
             t.invalidate()
             self.trustPoll = nil
-            if !self.running { self.setStatus("Ready", .info) }
+            self.accessRow.isHidden = true
+            if !self.running { self.setStatus("Accessibility is on. Ready.", .info) }
         }
     }
 
@@ -375,7 +421,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = true
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.collectionBehavior = WindowPolicy.floating(overFullScreen: UserDefaults.standard.bool(forKey: WindowPolicy.overFullScreenKey))
         panel.isMovableByWindowBackground = true
         panel.delegate = self
         panel.setFrameAutosaveName("ControlPanel")
@@ -397,6 +443,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
         targetPopup.target = self
         targetPopup.action = #selector(targetChanged)
 
+        fullScreenBox.state = d.bool(forKey: WindowPolicy.overFullScreenKey) ? .on : .off
+        fullScreenBox.target = self
+        fullScreenBox.action = #selector(fullScreenChanged)
+        fullScreenBox.controlSize = .small
+        fullScreenBox.font = .systemFont(ofSize: 11)
+        fullScreenBox.setAccessibilityLabel("Show panel and dots over full-screen apps")
+        fullScreenBox.toolTip = "Off: nothing of Dotclick's covers a full-screen app; clicking still works there. On: for clicking inside full-screen games."
         freeCursorBox.state = (d.object(forKey: "freeCursor") as? Bool ?? true) ? .on : .off
         freeCursorBox.target = self
         freeCursorBox.action = #selector(freeCursorChanged)
@@ -418,12 +471,18 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
             b.action = sel
             b.bezelStyle = .rounded
             b.controlSize = .small
+            b.imagePosition = .imageLeading
         }
+        addDotButton.image = NSImage(systemSymbolName: "plus.circle", accessibilityDescription: nil)
+        removeDotButton.image = NSImage(systemSymbolName: "minus.circle", accessibilityDescription: nil)
 
         toggleButton.target = self
         toggleButton.action = #selector(toggle)
         toggleButton.bezelStyle = .rounded
         toggleButton.keyEquivalent = "\r"
+        toggleButton.bezelColor = Brand.accent
+        toggleButton.imagePosition = .imageLeading
+        toggleButton.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil)
         toggleButton.setAccessibilityLabel("Start or stop clicking. Shortcut Control Option S")
 
         status.font = .systemFont(ofSize: 11)
@@ -436,8 +495,27 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
         updateLink.bezelStyle = .inline
         updateLink.controlSize = .small
         updateLink.target = updates
-        updateLink.action = #selector(UpdatesController.showWindow)
-        updateLink.isHidden = true
+        updateLink.action = #selector(UpdatesController.checkNow)
+        updateLink.title = "Check for Updates\u{2026}"
+        updateLink.imagePosition = .imageLeading
+        updateLink.image = NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: nil)
+        updateLink.setAccessibilityLabel("Check for updates. Opens the Updates window")
+
+        accessNote.font = .systemFont(ofSize: 11)
+        accessNote.textColor = .labelColor
+        accessNote.preferredMaxLayoutWidth = 240
+        accessButton.bezelStyle = .rounded
+        accessButton.controlSize = .small
+        accessButton.image = NSImage(systemSymbolName: "lock.open", accessibilityDescription: nil)
+        accessButton.imagePosition = .imageLeading
+        accessButton.target = self
+        accessButton.action = #selector(openAccessibilitySettings)
+        let accessStack = NSStackView(views: [accessNote, accessButton])
+        accessStack.orientation = .vertical
+        accessStack.alignment = .leading
+        accessStack.spacing = 4
+        accessRow = accessStack
+        accessRow.isHidden = true
 
         let clicksHint = NSTextField(labelWithString: "0 = until stopped")
         clicksHint.textColor = .secondaryLabelColor
@@ -466,6 +544,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
             dotIntervalStack,
             toggleButton,
             status,
+            accessRow,
+            fullScreenBox,
             updateLink,
         ])
         stack.orientation = .vertical
@@ -503,11 +583,89 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
 
     // MARK: Settings changes
 
+    // MARK: Full-screen apps
+
+    /// True while the panel is hidden because another app is full screen on its display.
+    var hiddenForFullScreen = false
+    var lastFullScreenScreen: CGRect?
+
+    /// The AppKit frame of the screen showing the frontmost app's full-screen window, or nil.
+    /// Asks Accessibility (which Dotclick already needs to click); without it, nothing is hidden.
+    func fullScreenScreenFrame() -> CGRect? {
+        guard AXIsProcessTrusted(), let front = NSWorkspace.shared.frontmostApplication,
+              front.processIdentifier != getpid() else { return nil }
+        let app = AXUIElementCreateApplication(front.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &ref) == .success, let ref,
+              CFGetTypeID(ref) == AXUIElementGetTypeID() else { return nil }
+        let win = ref as! AXUIElement
+        AXUIElementSetMessagingTimeout(win, 0.25)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(win, "AXFullScreen" as CFString, &value) == .success,
+              (value as? Bool) == true else { return nil }
+        // Which display: the window's top-left corner (AX uses top-left origin coordinates).
+        var posRef: CFTypeRef?
+        var pos = CGPoint.zero
+        guard AXUIElementCopyAttributeValue(win, kAXPositionAttribute as CFString, &posRef) == .success, let posRef,
+              CFGetTypeID(posRef) == AXValueGetTypeID(), AXValueGetValue(posRef as! AXValue, .cgPoint, &pos)
+        else { return nil } // unknown display: hide nothing rather than the wrong windows
+        return WindowPolicy.screen(forAXTopLeft: pos, primaryHeight: NSScreen.screens.first?.frame.height ?? 0,
+                                   screens: NSScreen.screens.map(\.frame))
+    }
+
+    /// Hides the panel and dots that sit on a display where another app is full screen (unless
+    /// the user opted in), and shows them again afterwards. Clicking keeps running either way.
+    @objc func updateFullScreenVisibility() {
+        guard let panel else { return }
+        let front = NSWorkspace.shared.frontmostApplication
+        let windows: [NSWindow] = [panel] + dots
+        lastFullScreenScreen = fullScreenScreenFrame()
+        let hide = WindowPolicy.hidden(windows: windows.map(\.frame), fullScreenScreen: lastFullScreenScreen,
+                                       overFullScreen: fullScreenBox.state == .on,
+                                       frontAppIsUs: front?.processIdentifier == getpid())
+        for (w, h) in zip(windows, hide) { applyHidden(h, to: w) }
+        hiddenForFullScreen = panel.alphaValue == 0
+    }
+
+    func applyHidden(_ hide: Bool, to w: NSWindow) {
+        let isDot = dots.contains(where: { $0 === w })
+        w.alphaValue = hide ? 0 : 1
+        w.ignoresMouseEvents = hide || (isDot && running)
+    }
+
+    func watchFullScreen() {
+        let nc = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
+            nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.updateFullScreenVisibility()
+                // The full-screen animation finishes a moment later; look again.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self?.updateFullScreenVisibility() }
+            }
+        }
+    }
+
+    // Applies the full-screen choice to the panel and every dot right away.
+    @objc func fullScreenChanged() {
+        let on = fullScreenBox.state == .on
+        UserDefaults.standard.set(on, forKey: WindowPolicy.overFullScreenKey)
+        guard let panel else { return }
+        let behavior = WindowPolicy.floating(overFullScreen: on)
+        let wasKey = panel.isKeyWindow
+        for w in [panel] + dots {
+            w.collectionBehavior = behavior
+            if w.isVisible { w.orderOut(nil); w.orderFrontRegardless() }
+        }
+        if wasKey { panel.makeKey() }
+        updateFullScreenVisibility()
+        fitPanel()
+    }
+
     @objc func typeChanged() { UserDefaults.standard.set(typePopup.indexOfSelectedItem, forKey: "clickType") }
 
     @objc func targetChanged() {
         UserDefaults.standard.set(targetPopup.indexOfSelectedItem, forKey: "target")
-        if dotsMode && dots.isEmpty { addDot() }
+        if dotsMode && dots.isEmpty { addFirstDot(moment: .addFirstBackgroundDot) }
         updateTargetUI()
     }
 
@@ -556,13 +714,29 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
         addDotButton.isEnabled = dotsMode && editable
         removeDotButton.isEnabled = dotsMode && editable && !dots.isEmpty
         let visible = dotsMode && panel.isVisible
-        dots.forEach { visible ? $0.orderFrontRegardless() : $0.orderOut(nil) }
+        // Only order in dots that are not shown yet: re-ordering would pull them onto the
+        // current Space (a full-screen app's) when the full-screen option is off.
+        dots.forEach { visible ? ($0.isVisible ? () : $0.orderFrontRegardless()) : $0.orderOut(nil) }
         refreshIntervalRows()
     }
 
     // MARK: Dots
 
+    /// The first dot. Asks for Accessibility only when the user did this (never at launch).
+    func addFirstDot(moment: AccessPolicy.Moment) {
+        placeNewDot()
+        if freeCursor && !AXIsProcessTrusted() && AccessPolicy.shouldAsk(at: moment, trusted: false) {
+            needAccessibility(moment)
+        }
+    }
+
+    /// Add Dot button and menu item: a user action, so it may ask for Accessibility.
     @objc func addDot() {
+        guard dotsMode, !running else { return }
+        if dots.isEmpty { addFirstDot(moment: .addFirstBackgroundDot) } else { placeNewDot() }
+    }
+
+    func placeNewDot() {
         guard dotsMode, !running else { return }
         // New dots appear near the centre of the screen, staggered so they do not stack.
         let screen = NSScreen.main?.visibleFrame ?? .zero
@@ -582,6 +756,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
         dotIntervals.append(DurationInput(key: "dotIntervalHMS.\(dots.count - 1)", name: "Dot \(dots.count)",
                                           defaults: interval.fields.map(\.stringValue)))
         dotIntervals.last?.fields.forEach { $0.delegate = self }
+        // Added while another app is full screen on this dot's display: hide it there too.
+        let hide = WindowPolicy.hidden(windows: [w.frame], fullScreenScreen: lastFullScreenScreen,
+                                       overFullScreen: fullScreenBox.state == .on, frontAppIsUs: false)
+        if hide.first == true { applyHidden(true, to: w) }
         if dotsMode && panel.isVisible { w.orderFrontRegardless() }
     }
 
@@ -674,17 +852,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
 
     func start() {
         guard !running else { return }
-        // Never click invisibly: starting (e.g. from the hotkey) always brings the panel back.
+        // Starting (e.g. from the hotkey) always brings the panel back. Inside a full-screen app
+        // with the full-screen option off it stays on the normal desktop; ⌃⌥S and the top-left
+        // corner still stop the run there.
         if NSApp.isHidden { NSApp.unhide(nil) }
         if !panel.isVisible { showPanel() }
         guard let plan = readInputs() else { return }
         // Without Accessibility, macOS silently drops synthetic clicks.
-        guard AXIsProcessTrusted() else {
-            setStatus("Needs Accessibility: System Settings \u{203A} Privacy & Security \u{203A} Accessibility", .warning)
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-            checkAccessibility(prompt: false)
-            return
-        }
+        guard needAccessibility() else { return }
         if dotsMode && dots.isEmpty {
             setStatus("Add a dot first", .error)
             return
@@ -783,7 +958,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
                 guard let self, self.running else { return }
                 // Never click our own panel, so Stop stays reachable.
                 let mouse = NSEvent.mouseLocation
-                if self.panel.isVisible && self.panel.frame.contains(mouse) { return }
+                if self.panel.isVisible && !self.hiddenForFullScreen && self.panel.isOnActiveSpace && self.panel.frame.contains(mouse) { return }
                 if ScreenMath.isInFailsafeCorner(mouse, screens: NSScreen.screens.map(\.frame)) {
                     self.stop("Stopped: mouse in top-left corner")
                     return
@@ -872,13 +1047,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
         timers = []
         chromeScripts = [:]
         runID += 1
-        dots.forEach { $0.ignoresMouseEvents = false }
+        dots.forEach { $0.ignoresMouseEvents = $0.alphaValue == 0 }
         setRunningUI(false)
         setStatus(msg, kind)
     }
 
     func setRunningUI(_ on: Bool) {
         toggleButton.title = startTitle(running: on)
+        toggleButton.image = NSImage(systemSymbolName: on ? "stop.fill" : "play.fill", accessibilityDescription: nil)
         [countField, typePopup, targetPopup].forEach { ($0 as NSControl).isEnabled = !on }
         interval.setEnabled(!on)
         delay.setEnabled(!on)

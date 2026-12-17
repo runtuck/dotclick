@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.1
+
+- Nothing of Dotclick's shows over full-screen apps anymore. The panel and dots hide while another app is full screen and come back when you leave it, and the Updates window, About and alerts open on your normal desktop. Clicking still works inside a full-screen app.
+- New option at the bottom of the panel: **Show panel and dots over full-screen apps** (off by default), for clicking inside full-screen games.
+- First launch no longer asks for Accessibility. The panel opens ready to use (Cursor, 100 ms, 3 s delay); Dotclick asks the first time you press Start, with one line on why and a button that opens the right Settings page.
+- SF Symbols on Start/Stop, Add/Remove Dot and the update buttons, and one accent color, the dot red, for the key actions.
+- The panel now always has a **Check for Updates…** button, so you can update without the menu bar. It turns into **Update available: X** when there is one.
+
 ## 1.1.0
 
 - Updates, like Desk Deck: Dotclick checks GitHub for a new version once a day (switch it off in Dotclick > Check for Updates…) and shows **Update Available** in the menu and the panel. **Update to X…** downloads the release, checks its checksum, bundle id, version and signature, replaces Dotclick and restarts. Nothing installs without your click.

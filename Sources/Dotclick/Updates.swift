@@ -97,6 +97,7 @@ final class UpdatesController: NSObject {
         window?.makeKeyAndOrderFront(nil)
     }
 
+    /// Menu item and panel button: opens the Updates window and checks right away.
     @objc func checkNow() {
         showWindow()
         check()
@@ -107,6 +108,8 @@ final class UpdatesController: NSObject {
                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.title = "\(appName) Updates"
         w.isReleasedWhenClosed = false
+        // An ordinary window on the current desktop: never over a full-screen app.
+        w.collectionBehavior = WindowPolicy.settings
         titleLabel.font = .boldSystemFont(ofSize: 13)
         line.font = .systemFont(ofSize: 11)
         line.preferredMaxLayoutWidth = 380
@@ -121,6 +124,12 @@ final class UpdatesController: NSObject {
             b.bezelStyle = .rounded
         }
         notesButton.bezelStyle = .inline
+        updateButton.bezelColor = Brand.accent
+        updateButton.keyEquivalent = "\r"
+        updateButton.image = NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: nil)
+        updateButton.imagePosition = .imageLeading
+        checkButton.image = NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: nil)
+        checkButton.imagePosition = .imageLeading
         autoBox.target = self
         autoBox.action = #selector(autoChanged)
         autoBox.setAccessibilityLabel("Check for updates automatically, once a day")
@@ -158,7 +167,7 @@ final class UpdatesController: NSObject {
             color = .systemRed
         } else if available {
             text = "Version \(latest) is available."
-            color = .controlAccentColor
+            color = Brand.accentText
         } else if !lastError.isEmpty {
             text = lastError
         } else if checked <= 0 {
@@ -280,13 +289,14 @@ final class UpdatesController: NSObject {
         let alert = NSAlert()
         alert.messageText = "\(appName) is updated to \(current). Switch Accessibility on again."
         alert.informativeText = """
-        macOS ties the Accessibility permission to each build of a free app like \(appName), so updating from \(from) switched it off.
+        \(Brand.accessibilityReason) macOS ties the Accessibility permission to each build of a free app like \(appName), so updating from \(from) switched it off.
 
         In System Settings \u{203A} Privacy & Security \u{203A} Accessibility, turn \(appName) off and on again. If it still says it needs Accessibility, select \(appName), click the minus button to remove it, then quit and reopen \(appName) and allow it.
         """
         alert.addButton(withTitle: "Open Accessibility Settings")
         alert.addButton(withTitle: "Later")
         NSApp.activate(ignoringOtherApps: true)
+        alert.window.collectionBehavior = WindowPolicy.settings
         if alert.runModal() == .alertFirstButtonReturn {
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
         }

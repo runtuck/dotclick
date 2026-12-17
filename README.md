@@ -27,7 +27,7 @@ Requires macOS 13 Ventura or later. Runs natively on Apple silicon and Intel.
    4. Click **Open Anyway** once more in the dialog that appears.
 
    You only do this once.
-4. Give Dotclick permission to click: **System Settings > Privacy & Security > Accessibility**, turn on **Dotclick**. macOS asks for this the first time you open it. There is no need to relaunch; the panel says **Ready** once access is granted.
+4. Press **Start** the first time and Dotclick asks for permission to click: "Dotclick needs Accessibility to click for you." Use **Open Accessibility Settings…** in the panel and turn on **Dotclick** under **System Settings > Privacy & Security > Accessibility**. Nothing is asked at launch, and there is no need to relaunch; the panel says it's ready once access is on.
 
 Want to check the download? Each release has a `.sha256` file next to the zip:
 
@@ -81,9 +81,15 @@ When you are done, turn it back off in Chrome: **View > Developer > Allow JavaSc
 
 Clicks made by a script are marked as untrusted by the browser (`isTrusted` is false), so some sites ignore them anyway. Edge and Brave work the same way.
 
+## Full-screen apps
+
+By default nothing of Dotclick's covers a full-screen app: while another app is full screen, Dotclick hides its panel and dots (it uses the Accessibility permission it already has to see that the app is full screen), and shows them again when you leave. The Updates window, About and alerts open on your normal desktop. Clicking keeps working inside the full-screen app: the hotkey ⌃⌥S starts and stops it from anywhere, and moving the mouse to the top-left corner stops it. While you are in the full-screen app nothing of Dotclick's is on screen, so use the hotkey or the corner to stop. Clicking the Dock icon from a full-screen app does nothing visible; the panel is on your normal desktop.
+
+If you auto-click inside a full-screen game and want to see the panel and dots there, turn on **Show panel and dots over full-screen apps** at the bottom of the panel. Settings-type windows still never open over a full-screen app.
+
 ## Updates
 
-Dotclick checks GitHub for a new release once a day and tells you when one is out: **Update Available** appears in the Dotclick menu and at the bottom of the panel. Nothing is installed until you click **Update**. You can check by hand any time with **Dotclick > Check for Updates…**, and turn the daily check off in that window (**Check for updates automatically (once a day)**).
+Dotclick checks GitHub for a new release once a day and tells you when one is out: **Update Available** appears in the Dotclick menu, and the **Check for Updates…** button at the bottom of the panel turns into **Update available: X**. The automatic check never opens a window. Nothing is installed until you click **Update**. You can check by hand any time with the panel's **Check for Updates…** button or **Dotclick > Check for Updates…**, and turn the daily check off in that window (**Check for updates automatically (once a day)**).
 
 When you click **Update to X…**, Dotclick:
 
