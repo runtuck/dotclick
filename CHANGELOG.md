@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.2
+
+- Updates keep the Accessibility permission. Dotclick is now signed with its own lasting certificate instead of a new ad-hoc signature for every build, so macOS remembers the permission across updates. Switch Accessibility on once more after installing 1.1.2; later updates keep it.
+- Safer updates: Dotclick only installs updates signed with that same certificate, and refuses anything else.
+
 ## 1.1.1
 
 - Nothing of Dotclick's shows over full-screen apps anymore. The panel and dots hide while another app is full screen and come back when you leave it, and the Updates window, About and alerts open on your normal desktop. Clicking still works inside a full-screen app.

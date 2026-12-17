@@ -1,30 +1,35 @@
 #!/bin/zsh
 # Builds Dotclick.app into ./build (universal: Apple silicon and Intel).
 #
-#   ./build.sh               release build, ad-hoc signed
-#   ./build.sh --install     also copy it into /Applications
+#   ./build.sh               build, ad-hoc signed (for development)
+#   ./build.sh --release     build signed with the Dotclick release certificate, then zip and
+#                            checksum it into ./dist (how releases are made, on the maintainer's Mac)
+#   ./build.sh --install     also copy the build into /Applications
 #
-# Signing: ad-hoc by default, which is what the GitHub release uses. macOS ties the Accessibility
-# permission to the exact build, so after rebuilding you may have to turn Dotclick off and on
-# again in System Settings > Privacy & Security > Accessibility. To avoid that on your own Mac,
-# create a self-signed code signing certificate in Keychain Access and pass its name:
-#
-#   DOTCLICK_SIGN_IDENTITY="My Code Signing" ./build.sh --install
+# Release signing: a self-signed certificate ("runtuck Dotclick") kept outside the repo in
+# ~/.config/runtuck/dotclick-codesign, in its own keychain. macOS ties the Accessibility
+# permission to that certificate rather than to one build, so updates keep it. The app's updater
+# only accepts updates signed with the same certificate (see UpdateConfig.signingRequirement).
+# Override the location with DOTCLICK_SIGN_DIR. Ad-hoc builds still work, but lose Accessibility
+# with every rebuild.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 NAME=Dotclick
 BUNDLE_ID=io.github.runtuck.dotclick
-VERSION=${VERSION:-1.1.1}
+VERSION=${VERSION:-1.1.2}
 BUILD_NUMBER=${BUILD_NUMBER:-1}
-IDENTITY=${DOTCLICK_SIGN_IDENTITY:--}
+SIGN_DIR=${DOTCLICK_SIGN_DIR:-$HOME/.config/runtuck/dotclick-codesign}
+RELEASE_IDENTITY=E7144C5DE74AAD5269745CDDBAD2F313DD1EC0C1   # SHA-1 of the release certificate
 APP=build/$NAME.app
 
 INSTALL=0
+RELEASE=0
 for arg in "$@"; do
   case "$arg" in
     --install) INSTALL=1 ;;
-    *) echo "unknown option: $arg (use --install or nothing)" >&2; exit 2 ;;
+    --release) RELEASE=1 ;;
+    *) echo "unknown option: $arg (use --release, --install or nothing)" >&2; exit 2 ;;
   esac
 done
 for v in "$VERSION" "$BUILD_NUMBER"; do
@@ -58,10 +63,39 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 
-codesign --force --options runtime --timestamp=none \
-  --entitlements Resources/Dotclick.entitlements --sign "$IDENTITY" "$APP"
+sign() {
+  codesign --force --options runtime --timestamp=none \
+    --entitlements Resources/Dotclick.entitlements "$@" "$APP"
+}
+if (( RELEASE )); then
+  KC="$SIGN_DIR/signing.keychain-db"
+  [[ -f "$KC" && -f "$SIGN_DIR/keychain.pass" ]] || { echo "release certificate not found in $SIGN_DIR" >&2; exit 1; }
+  security unlock-keychain -p "$(cat "$SIGN_DIR/keychain.pass")" "$KC"
+  # The keychain joins the search list only while signing, then the old list comes back.
+  OLD=(${(f)"$(security list-keychains -d user | tr -d '"' | sed 's/^ *//')"})
+  trap 'security list-keychains -d user -s "${OLD[@]}"' EXIT
+  security list-keychains -d user -s "${OLD[@]}" "$KC"
+  sign --keychain "$KC" --sign "$RELEASE_IDENTITY"
+  security list-keychains -d user -s "${OLD[@]}"
+  trap - EXIT
+  # Must match UpdateConfig.signingRequirement, or the updater refuses the release.
+  REQ=$(sed -n 's/.*signingRequirement = "\(.*\)"$/\1/p' Sources/DotclickCore/Updates.swift | sed 's/\\"/"/g')
+  codesign --verify --strict -R="$REQ" "$APP"
+  SIGNED="runtuck Dotclick"
+else
+  sign --sign -
+  SIGNED=ad-hoc
+fi
 codesign --verify --strict "$APP"
-echo "built $APP ($VERSION, signed: ${DOTCLICK_SIGN_IDENTITY:-ad-hoc})"
+echo "built $APP ($VERSION, signed: $SIGNED)"
+
+if (( RELEASE )); then
+  mkdir -p dist
+  ZIP="dist/$NAME-$VERSION.zip"
+  rm -f "$ZIP" "$ZIP.sha256"
+  ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
+  (cd dist && shasum -a 256 "$NAME-$VERSION.zip" > "$NAME-$VERSION.zip.sha256" && cat "$NAME-$VERSION.zip.sha256")
+fi
 
 if (( INSTALL )); then
   rm -rf "/Applications/$NAME.app"

@@ -99,9 +99,9 @@ When you click **Update to X…**, Dotclick:
 
 If Dotclick can't write to its folder, it says so and links to the release page so you can update by hand.
 
-What the checks do and don't cover: the checksum catches a broken or incomplete download, and the bundle id, version and signature checks make sure it really is a newer Dotclick. They all come from this repository's GitHub release, so they trust whoever can publish releases here, the same as downloading the zip by hand. A file the app downloads itself does not get the "downloaded from the internet" flag, so macOS does not show the Open Anyway prompt again after an update.
+What the checks do and don't cover: the checksum catches a broken or incomplete download, and the bundle id and version checks make sure it is a newer Dotclick. The signature check requires Dotclick's release certificate, whose private key never leaves the maintainer's Mac, so even someone who could publish a release on this repository could not get an update installed. A file the app downloads itself does not get the "downloaded from the internet" flag, so macOS does not show the Open Anyway prompt again after an update.
 
-**After an update, switch Accessibility on again.** Dotclick is free and has no paid Apple developer certificate, so macOS treats every new version as a new app and its Accessibility switch stops working. Dotclick explains this the first time it opens after an update and opens the right page. In **System Settings > Privacy & Security > Accessibility**, turn Dotclick off and on again. If it still says it needs Accessibility, select Dotclick, click the minus button to remove it, then quit and reopen Dotclick and allow it.
+**Accessibility stays on through updates** (from 1.1.2). Dotclick is signed with its own self-signed certificate ("runtuck Dotclick"), and macOS ties the Accessibility permission to that certificate, so updates keep it. Coming from 1.1.1 or earlier, switch Dotclick off and on again under **System Settings > Privacy & Security > Accessibility** one last time. If it still says it needs Accessibility, select Dotclick, click the minus button, then quit and reopen Dotclick and allow it.
 
 ## Privacy
 
@@ -136,9 +136,9 @@ swift test          # unit tests
 ./build.sh --install  # builds and copies it to /Applications
 ```
 
-`build.sh` signs ad-hoc, like the release. macOS ties the Accessibility permission to the exact build, so after a rebuild you may need to switch Dotclick off and on again in the Accessibility list. To avoid that while developing, make a self-signed code signing certificate in Keychain Access and build with `DOTCLICK_SIGN_IDENTITY="Your Certificate Name" ./build.sh`.
+`build.sh` signs ad-hoc for development. macOS ties the Accessibility permission to the exact ad-hoc build, so after a rebuild you may need to switch Dotclick off and on again in the Accessibility list. A build of your own can never install over the released app through the updater: the updater only accepts the release certificate.
 
-Releases are built by GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) when a version tag is pushed: tests, universal build, ad-hoc signing, zip and checksum.
+Releases are built and signed on the maintainer's Mac with `./build.sh --release` (release certificate, zip and checksum in `dist/`), then published with `gh release create`. GitHub Actions ([`.github/workflows/check.yml`](.github/workflows/check.yml)) runs the tests and a build on every push and checks the published checksum for each version tag.
 
 Layout:
 

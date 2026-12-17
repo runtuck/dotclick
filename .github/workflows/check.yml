@@ -1,0 +1,36 @@
+name: Check
+
+# Releases are built and signed on the maintainer's Mac with Dotclick's release certificate
+# (./build.sh --release), then published with gh release create. This workflow only runs the
+# tests and a build on every push and tag, and for a tag checks the published zip's checksum.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Test
+        run: swift test
+
+      - name: Build (ad-hoc, compile check only)
+        run: ./build.sh
+
+      - name: Verify published release checksum
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            gh release download "$GITHUB_REF_NAME" -D rel --clobber 2>/dev/null && break
+            echo "release not published yet, waiting"; sleep 30
+          done
+          cd rel && shasum -a 256 -c "Dotclick-${VERSION}.zip.sha256"

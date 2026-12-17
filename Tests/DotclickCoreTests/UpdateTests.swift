@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import XCTest
 @testable import DotclickCore
 
@@ -208,7 +209,7 @@ final class UpdateFlowTests: XCTestCase {
     func testFullUpdate() async throws {
         let current = makeApp(at: dir.appendingPathComponent("Applications"), version: "1.0.0")
         publish(version: "1.1.0")
-        let engine = UpdateEngine(protocolClasses: [StubProtocol.self])
+        let engine = UpdateEngine(protocolClasses: [StubProtocol.self], requirement: nil)
         let release = try await engine.latest()
         XCTAssertEqual(release.version, "1.1.0")
         let newApp = try await engine.prepare(release, currentVersion: "1.0.0", currentApp: current)
@@ -226,7 +227,7 @@ final class UpdateFlowTests: XCTestCase {
     func testChecksumMismatchInstallsNothing() async throws {
         let current = makeApp(at: dir.appendingPathComponent("Applications"), version: "1.0.0")
         publish(version: "1.1.0", badSum: true)
-        let engine = UpdateEngine(protocolClasses: [StubProtocol.self])
+        let engine = UpdateEngine(protocolClasses: [StubProtocol.self], requirement: nil)
         let release = try await engine.latest()
         do {
             _ = try await engine.prepare(release, currentVersion: "1.0.0", currentApp: current)
@@ -238,7 +239,7 @@ final class UpdateFlowTests: XCTestCase {
     func testWrongBundleIDRefused() async throws {
         let current = makeApp(at: dir.appendingPathComponent("Applications"), version: "1.0.0")
         publish(version: "1.1.0", bundleID: "com.evil.app")
-        let engine = UpdateEngine(protocolClasses: [StubProtocol.self])
+        let engine = UpdateEngine(protocolClasses: [StubProtocol.self], requirement: nil)
         let release = try await engine.latest()
         do {
             _ = try await engine.prepare(release, currentVersion: "1.0.0", currentApp: current)
@@ -249,7 +250,7 @@ final class UpdateFlowTests: XCTestCase {
     func testBrokenSignatureRefused() async throws {
         let current = makeApp(at: dir.appendingPathComponent("Applications"), version: "1.0.0")
         publish(version: "1.1.0", tamper: true)
-        let engine = UpdateEngine(protocolClasses: [StubProtocol.self])
+        let engine = UpdateEngine(protocolClasses: [StubProtocol.self], requirement: nil)
         let release = try await engine.latest()
         do {
             _ = try await engine.prepare(release, currentVersion: "1.0.0", currentApp: current)
@@ -260,7 +261,7 @@ final class UpdateFlowTests: XCTestCase {
     func testNotNewerRefused() async throws {
         let current = makeApp(at: dir.appendingPathComponent("Applications"), version: "1.1.0")
         publish(version: "1.1.0")
-        let engine = UpdateEngine(protocolClasses: [StubProtocol.self])
+        let engine = UpdateEngine(protocolClasses: [StubProtocol.self], requirement: nil)
         let release = try await engine.latest()
         do {
             _ = try await engine.prepare(release, currentVersion: "1.1.0", currentApp: current)
@@ -276,7 +277,7 @@ final class UpdateFlowTests: XCTestCase {
         StubProtocol.redirects[zipURL] = "https://evil.example.com/Dotclick-1.1.0.zip"
         StubProtocol.responses["https://evil.example.com/Dotclick-1.1.0.zip"] = StubProtocol.responses[zipURL]
         StubProtocol.responses[zipURL] = nil
-        let engine = UpdateEngine(protocolClasses: [StubProtocol.self])
+        let engine = UpdateEngine(protocolClasses: [StubProtocol.self], requirement: nil)
         let release = try await engine.latest()
         do {
             _ = try await engine.prepare(release, currentVersion: "1.0.0", currentApp: current)
@@ -293,7 +294,7 @@ final class UpdateFlowTests: XCTestCase {
         let cdn = "https://release-assets.githubusercontent.com/github-production-release-asset/1/abc"
         StubProtocol.responses[cdn] = StubProtocol.responses[zipURL]
         StubProtocol.redirects[zipURL] = cdn
-        let engine = UpdateEngine(protocolClasses: [StubProtocol.self])
+        let engine = UpdateEngine(protocolClasses: [StubProtocol.self], requirement: nil)
         let release = try await engine.latest()
         let newApp = try await engine.prepare(release, currentVersion: "1.0.0", currentApp: current)
         try UpdateEngine.install(newApp, over: current)
@@ -308,16 +309,35 @@ final class UpdateFlowTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
     }
 
+    func testUpdateNotSignedWithReleaseCertificateRefused() async throws {
+        // The fake release is ad-hoc signed: valid, but not Dotclick's release certificate.
+        let current = makeApp(at: dir.appendingPathComponent("Applications"), version: "1.0.0")
+        publish(version: "1.1.0")
+        let engine = UpdateEngine(protocolClasses: [StubProtocol.self])
+        let release = try await engine.latest()
+        do {
+            _ = try await engine.prepare(release, currentVersion: "1.0.0", currentApp: current)
+            XCTFail("should refuse")
+        } catch { XCTAssertEqual(error as? UpdateError, .wrongApp("signature")) }
+        XCTAssertEqual(installed(current), "1.0.0")
+    }
+
+    func testRequirementParses() {
+        var req: SecRequirement?
+        XCTAssertEqual(SecRequirementCreateWithString(UpdateConfig.signingRequirement as CFString, [], &req), errSecSuccess)
+        XCTAssertTrue(UpdateConfig.signingRequirement.contains("io.github.runtuck.dotclick"))
+    }
+
     func testOfflineIsQuiet() async {
         StubProtocol.responses = [:]
-        let engine = UpdateEngine(protocolClasses: [StubProtocol.self])
+        let engine = UpdateEngine(protocolClasses: [StubProtocol.self], requirement: nil)
         do { _ = try await engine.latest(); XCTFail() } catch { XCTAssertEqual(error as? UpdateError, .offline) }
         XCTAssertEqual(UpdateError.offline.message, "Couldn't reach GitHub.")
     }
 
     func testRateLimited() async {
         StubProtocol.responses = [UpdateConfig.apiURL.absoluteString: (403, Data())]
-        let engine = UpdateEngine(protocolClasses: [StubProtocol.self])
+        let engine = UpdateEngine(protocolClasses: [StubProtocol.self], requirement: nil)
         do { _ = try await engine.latest(); XCTFail() } catch {
             XCTAssertEqual(error as? UpdateError, .badResponse("GitHub asked to try again later."))
         }

@@ -18,6 +18,9 @@ public enum UpdateConfig {
     public static let userAgent = "Dotclick-update-check"
     public static let maxAPIBytes = 1_000_000
     public static let maxZipBytes = 60_000_000
+    /// Updates must be signed with Dotclick's release certificate ("runtuck Dotclick", from 1.1.2).
+    /// Keeps the Accessibility permission across updates and refuses builds signed by anyone else.
+    public static let signingRequirement = "identifier \"io.github.runtuck.dotclick\" and certificate leaf = H\"e7144c5de74aad5269745cddbad2f313dd1ec0c1\""
 }
 
 // MARK: - Versions
@@ -185,8 +188,13 @@ public final class UpdateEngine: NSObject, URLSessionTaskDelegate {
     private let apiURL: URL
 
     /// `protocolClasses` lets tests answer requests without the network.
-    public init(apiURL: URL = UpdateConfig.apiURL, protocolClasses: [AnyClass]? = nil) {
+    /// Code requirement a downloaded update must meet. Tests use nil (fake, ad-hoc signed apps).
+    let requirement: String?
+
+    public init(apiURL: URL = UpdateConfig.apiURL, protocolClasses: [AnyClass]? = nil,
+                requirement: String? = UpdateConfig.signingRequirement) {
         self.apiURL = apiURL
+        self.requirement = requirement
         super.init()
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
@@ -299,7 +307,7 @@ public final class UpdateEngine: NSObject, URLSessionTaskDelegate {
             let items = try fm.contentsOfDirectory(atPath: out.path).filter { !$0.hasPrefix(".") && $0 != "__MACOSX" }
             guard items == ["\(UpdateConfig.appName).app"] else { throw UpdateError.wrongApp("unexpected contents") }
             let app = out.appendingPathComponent(items[0])
-            try Self.verifyBundle(app, version: release.version, currentVersion: currentVersion)
+            try Self.verifyBundle(app, version: release.version, currentVersion: currentVersion, requirement: requirement)
             return app
         } catch {
             try? fm.removeItem(at: work)
@@ -308,7 +316,8 @@ public final class UpdateEngine: NSObject, URLSessionTaskDelegate {
     }
 
     /// Bundle id, version and a valid code signature (ad-hoc is fine; any tampering is not).
-    public static func verifyBundle(_ app: URL, version: String, currentVersion: String) throws {
+    public static func verifyBundle(_ app: URL, version: String, currentVersion: String,
+                                    requirement: String? = UpdateConfig.signingRequirement) throws {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: app.path, isDirectory: &isDir), isDir.boolValue,
               (try? app.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true else {
@@ -323,8 +332,14 @@ public final class UpdateEngine: NSObject, URLSessionTaskDelegate {
         guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else {
             throw UpdateError.wrongApp("signature")
         }
+        var req: SecRequirement?
+        if let requirement {
+            guard SecRequirementCreateWithString(requirement as CFString, [], &req) == errSecSuccess else {
+                throw UpdateError.wrongApp("signature")
+            }
+        }
         let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate | kSecCSCheckNestedCode)
-        guard SecStaticCodeCheckValidity(code, flags, nil) == errSecSuccess else { throw UpdateError.wrongApp("signature") }
+        guard SecStaticCodeCheckValidity(code, flags, req) == errSecSuccess else { throw UpdateError.wrongApp("signature") }
     }
 
     /// The app being replaced must itself be a Dotclick bundle, never some other folder.
