@@ -62,3 +62,24 @@ public enum AccessPolicy {
         shouldAsk(at: moment, trusted: trusted) && !askedBefore
     }
 }
+
+/// Rules that keep an update from ever installing by accident.
+public enum UpdateSafety {
+    /// Buttons that install stay disabled this long after their window or sheet appears, so
+    /// keys or clicks meant for another app can't land on them.
+    public static let armDelay: TimeInterval = 1.0
+
+    /// Times are `ProcessInfo.systemUptime`, which never jumps when the wall clock changes.
+    public static func isArmed(shownAt: TimeInterval?, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        guard let shownAt else { return false }
+        return now - shownAt >= armDelay
+    }
+
+    public static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    /// After an update, explain Accessibility only if it is still off after a second look:
+    /// right after a relaunch macOS can briefly report it off even when it is on.
+    public static func shouldShowAccessibilityNotice(firstCheck: Bool, secondCheck: Bool) -> Bool {
+        !firstCheck && !secondCheck
+    }
+}

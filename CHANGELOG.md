@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.3
+
+- Updates never install by accident. Check for Updates no longer takes focus from the app you are using, Return never presses **Update** (in the window or the confirmation, where **Cancel** is now the default), confirming installs exactly the version shown, and **Update** stays disabled for a second after it appears, so keys or clicks meant for another app can't land on it.
+- After an update, the Accessibility notice only appears if the permission is really off (it looks twice, a few seconds apart), and it is now a line in the panel instead of a dialog. With the release certificate from 1.1.2 it stays on, so you normally won't see it.
+- About no longer pulls focus, and the README's install steps name the current zip instead of 1.0.0.
+
 ## 1.1.2
 
 - Updates keep the Accessibility permission. Dotclick is now signed with its own lasting certificate instead of a new ad-hoc signature for every build, so macOS remembers the permission across updates. Switch Accessibility on once more after installing 1.1.2; later updates keep it.

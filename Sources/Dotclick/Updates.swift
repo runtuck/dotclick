@@ -90,11 +90,28 @@ final class UpdatesController: NSObject {
 
     // MARK: Window
 
+    /// Only ever called for a user's own Check for Updates (menu or panel button), never by the
+    /// automatic check. Brings the window forward without taking focus from another app: it
+    /// becomes key only if Dotclick is already the active app.
     @objc func showWindow() {
         if window == nil { buildWindow() }
+        let wasVisible = window?.isVisible ?? false
+        if !wasVisible { shownAt = UpdateSafety.now }
         refresh()
-        NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
+        if NSApp.isActive { window?.makeKeyAndOrderFront(nil) } else { window?.orderFrontRegardless() }
+        armUpdateButton()
+    }
+
+    /// When the window (or its Update button) appeared; Update stays disabled for a moment after.
+    private var shownAt: TimeInterval?
+    private var updateShownAt: TimeInterval?
+    private var shownVersion = ""   // the version the Update button offers; a new one re-arms it
+    /// Called when Accessibility is still off after an update: the panel shows its in-panel
+    /// reason and settings button (never a blocking dialog).
+    var onAccessibilityOff: ((String) -> Void)?
+
+    private func armUpdateButton() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + UpdateSafety.armDelay + 0.05) { [weak self] in self?.refresh() }
     }
 
     /// Menu item and panel button: opens the Updates window and checks right away.
@@ -125,7 +142,8 @@ final class UpdatesController: NSObject {
         }
         notesButton.bezelStyle = .inline
         updateButton.bezelColor = Brand.accent
-        updateButton.keyEquivalent = "\r"
+        updateButton.isHidden = true      // shown (and armed) by refresh() when an update is available
+        updateButton.keyEquivalent = ""   // never the Return-key default: installing takes a click
         updateButton.image = NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: nil)
         updateButton.imagePosition = .imageLeading
         checkButton.image = NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: nil)
@@ -181,8 +199,14 @@ final class UpdatesController: NSObject {
         checking || installing ? spinner.startAnimation(nil) : spinner.stopAnimation(nil)
         checkButton.isEnabled = !checking && !installing
         updateButton.title = "Update to \(latest)\u{2026}"
+        if available && (updateButton.isHidden || shownVersion != latest) {
+            shownVersion = latest
+            updateShownAt = UpdateSafety.now
+            armUpdateButton()
+        }
         updateButton.isHidden = !available
         updateButton.isEnabled = !installing && !checking
+            && UpdateSafety.isArmed(shownAt: shownAt) && UpdateSafety.isArmed(shownAt: updateShownAt)
         notesButton.isHidden = !available
         pageButton.isHidden = note.isEmpty
         autoBox.state = auto ? .on : .off
@@ -213,13 +237,22 @@ final class UpdatesController: NSObject {
         guard available, !installing else { return }
         let alert = NSAlert()
         alert.messageText = "Update \(appName) to \(latest)?"
-        alert.informativeText = "\(appName) downloads the new version from GitHub, checks it, replaces itself and restarts. It takes a few seconds. Afterwards, macOS needs you to switch \(appName) on again under Accessibility; \(appName) shows you how."
-        alert.addButton(withTitle: "Update")
-        alert.addButton(withTitle: "Cancel")
-        guard let window else { return }
+        alert.informativeText = "\(appName) downloads the new version from GitHub, checks it, replaces itself and restarts. It takes a few seconds."
+        // Cancel is first and takes Return; Update has no key at all, so it needs a click (or
+        // Space when it has keyboard focus) and stays disabled for a moment after the sheet appears.
+        let cancel = alert.addButton(withTitle: "Cancel")
+        cancel.keyEquivalent = "\r"
+        let update = alert.addButton(withTitle: "Update")
+        update.keyEquivalent = ""
+        update.isEnabled = false
+        guard let window, UpdateSafety.isArmed(shownAt: shownAt), UpdateSafety.isArmed(shownAt: updateShownAt) else { return }
+        let sheetShown = UpdateSafety.now
+        let target = latest   // install exactly the version named in this sheet
+        DispatchQueue.main.asyncAfter(deadline: .now() + UpdateSafety.armDelay) { update.isEnabled = true }
         alert.beginSheetModal(for: window) { [weak self] response in
-            guard let self, response == .alertFirstButtonReturn else { return }
-            self.install(expected: self.latest)
+            guard let self, response == .alertSecondButtonReturn, UpdateSafety.isArmed(shownAt: sheetShown),
+                  self.available, !self.installing, !self.checking, self.latest == target else { return }
+            self.install(expected: target)
         }
     }
 
@@ -278,28 +311,27 @@ final class UpdatesController: NSObject {
 
     // MARK: After an update
 
-    /// Ad-hoc signed apps lose their Accessibility permission with every new build, because
-    /// macOS ties it to the exact build. Explains the fix once, right after an update.
+    /// From 1.1.2 the release certificate keeps Accessibility across updates. If it is still off
+    /// after an update (an update from an older, ad-hoc signed build, or a reset), the panel says
+    /// so with its usual reason and settings button. No dialog.
     /// Returns true when it handled the launch (so the usual permission prompt is skipped).
     func afterUpdateNotice() -> Bool {
         guard let from = d.string(forKey: "updates.updatedFrom") else { return false }
         d.removeObject(forKey: "updates.updatedFrom")
         d.set(current, forKey: "updates.latest")
-        guard !AXIsProcessTrusted() else { return true }
-        let alert = NSAlert()
-        alert.messageText = "\(appName) is updated to \(current). Switch Accessibility on again."
-        alert.informativeText = """
-        \(Brand.accessibilityReason) macOS ties the Accessibility permission to each build of a free app like \(appName), so updating from \(from) switched it off.
-
-        In System Settings \u{203A} Privacy & Security \u{203A} Accessibility, turn \(appName) off and on again. If it still says it needs Accessibility, select \(appName), click the minus button to remove it, then quit and reopen \(appName) and allow it.
-        """
-        alert.addButton(withTitle: "Open Accessibility Settings")
-        alert.addButton(withTitle: "Later")
-        NSApp.activate(ignoringOtherApps: true)
-        alert.window.collectionBehavior = WindowPolicy.settings
-        if alert.runModal() == .alertFirstButtonReturn {
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+        // From 1.1.2 the release certificate keeps Accessibility across updates. Right after a
+        // relaunch macOS can briefly report it off, so look twice, a few seconds apart.
+        let first = AXIsProcessTrusted()
+        guard !first else { return true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self, UpdateSafety.shouldShowAccessibilityNotice(firstCheck: first, secondCheck: AXIsProcessTrusted())
+            else { return }
+            self.showAccessibilityNotice(from: from)
         }
         return true
+    }
+
+    private func showAccessibilityNotice(from: String) {
+        onAccessibilityOff?("\(appName) is updated to \(current). Switch it on again under Accessibility.")
     }
 }

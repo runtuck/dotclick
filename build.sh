@@ -17,7 +17,7 @@ cd "$(dirname "$0")"
 
 NAME=Dotclick
 BUNDLE_ID=io.github.runtuck.dotclick
-VERSION=${VERSION:-1.1.2}
+VERSION=${VERSION:-1.1.3}
 BUILD_NUMBER=${BUILD_NUMBER:-1}
 SIGN_DIR=${DOTCLICK_SIGN_DIR:-$HOME/.config/runtuck/dotclick-codesign}
 RELEASE_IDENTITY=E7144C5DE74AAD5269745CDDBAD2F313DD1EC0C1   # SHA-1 of the release certificate

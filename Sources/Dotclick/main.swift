@@ -186,6 +186,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
         }
         // No permission prompt at launch: the panel opens ready to use, and Accessibility is
         // asked for in context, the first time the user presses Start.
+        updates.onAccessibilityOff = { [weak self] message in
+            guard let self, !AXIsProcessTrusted() else { return }
+            self.accessRow.isHidden = false
+            self.setStatus(message, .warning)
+            self.watchAccessibility()
+        }
         _ = updates.afterUpdateNotice()
         if !AXIsProcessTrusted() && accessRow.isHidden {
             setStatus("Ready. Press Start to begin clicking.", .info)
@@ -277,7 +283,6 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTex
         let credits = NSAttributedString(
             string: "A free, open source auto clicker for Mac.\nNo accounts, no tracking. Its only network use is the update check.\nMIT License.",
             attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
-        NSApp.activate(ignoringOtherApps: true)
         let before = Set(NSApp.windows.map(ObjectIdentifier.init))
         NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
         // Keep About on the normal desktop, never over a full-screen app.

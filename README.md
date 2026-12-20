@@ -18,7 +18,7 @@ Requires macOS 13 Ventura or later. Runs natively on Apple silicon and Intel.
 
 ## Install
 
-1. Download `Dotclick-1.0.0.zip` from the [latest release](https://github.com/runtuck/dotclick/releases/latest).
+1. Download `Dotclick-x.y.z.zip` (the newest version) from the [latest release](https://github.com/runtuck/dotclick/releases/latest).
 2. Double-click the zip, then drag **Dotclick** into your **Applications** folder.
 3. Open it. The first time, macOS blocks it, because Dotclick is free and not signed with a paid Apple developer certificate. To open it anyway:
    1. Click **Done** (not Move to Trash) on the warning.
@@ -32,7 +32,7 @@ Requires macOS 13 Ventura or later. Runs natively on Apple silicon and Intel.
 Want to check the download? Each release has a `.sha256` file next to the zip:
 
 ```sh
-shasum -a 256 -c Dotclick-1.0.0.zip.sha256
+shasum -a 256 -c Dotclick-*.zip.sha256
 ```
 
 ## Use it

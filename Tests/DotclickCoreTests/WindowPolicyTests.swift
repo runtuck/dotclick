@@ -73,7 +73,7 @@ class AppSourceRuleTests: XCTestCase {
         XCTAssertTrue(main.contains("panel.collectionBehavior = WindowPolicy.floating(overFullScreen: UserDefaults.standard.bool(forKey: WindowPolicy.overFullScreenKey))"))
         XCTAssertTrue(main.contains("w.collectionBehavior = WindowPolicy.settings"))
         XCTAssertTrue(upd.contains("w.collectionBehavior = WindowPolicy.settings"))
-        XCTAssertTrue(upd.contains("alert.window.collectionBehavior = WindowPolicy.settings"))
+        XCTAssertFalse(upd.contains("runModal"))   // the after-update notice is an in-panel line now
     }
 }
 
@@ -185,5 +185,56 @@ final class BrandContrastTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(contrast(resolved(Brand.accentText, .aqua), lightWindow), 4.5)
         XCTAssertGreaterThanOrEqual(contrast(resolved(Brand.accentText, .darkAqua), darkWindow), 4.5)
         XCTAssertGreaterThanOrEqual(contrast(resolved(Brand.accentText, .vibrantDark), darkWindow), 4.5)
+    }
+}
+
+/// An update must never install by accident (stray Return keys, a window grabbing focus).
+final class UpdateSafetyTests: XCTestCase {
+    func testArmDelay() {
+        let t: TimeInterval = 1000
+        XCTAssertFalse(UpdateSafety.isArmed(shownAt: nil, now: t))
+        XCTAssertFalse(UpdateSafety.isArmed(shownAt: t, now: t + 0.5))
+        XCTAssertTrue(UpdateSafety.isArmed(shownAt: t, now: t + 1.0))
+    }
+
+    func testAccessibilityNoticeOnlyWhenStillOff() {
+        XCTAssertFalse(UpdateSafety.shouldShowAccessibilityNotice(firstCheck: true, secondCheck: true))
+        XCTAssertFalse(UpdateSafety.shouldShowAccessibilityNotice(firstCheck: false, secondCheck: true))
+        XCTAssertTrue(UpdateSafety.shouldShowAccessibilityNotice(firstCheck: false, secondCheck: false))
+    }
+
+    let rules = AppSourceRuleTests()
+
+    func testNoFocusStealing() throws {
+        for f in ["main.swift", "Updates.swift"] {
+            XCTAssertFalse(try rules.source(f).contains("ignoringOtherApps"), f)
+        }
+        let show = rules.body(of: "showWindow", in: try rules.source("Updates.swift"))
+        XCTAssertTrue(show.contains("if NSApp.isActive"))
+    }
+
+    func testReturnNeverInstalls() throws {
+        let src = try rules.source("Updates.swift")
+        XCTAssertTrue(src.contains("updateButton.keyEquivalent = \"\""))
+        XCTAssertFalse(src.contains("updateButton.keyEquivalent = \"\\r\""))
+        let confirm = rules.body(of: "confirmUpdate", in: src)
+        // Cancel is added first (the Return default), Update second with no key equivalent.
+        let cancelAt = try XCTUnwrap(confirm.range(of: "addButton(withTitle: \"Cancel\")")).lowerBound
+        let updateAt = try XCTUnwrap(confirm.range(of: "addButton(withTitle: \"Update\")")).lowerBound
+        XCTAssertLessThan(cancelAt, updateAt)
+        XCTAssertTrue(confirm.contains("update.keyEquivalent = \"\""))
+        XCTAssertTrue(confirm.contains("response == .alertSecondButtonReturn"))
+        XCTAssertFalse(confirm.contains("alertFirstButtonReturn"))
+        XCTAssertTrue(confirm.contains("UpdateSafety.isArmed(shownAt: sheetShown)"))
+        XCTAssertTrue(confirm.contains("self.latest == target"))
+        XCTAssertTrue(confirm.contains("install(expected: target)"))
+    }
+
+    func testAccessibilityNoticeLooksTwice() throws {
+        let body = rules.body(of: "afterUpdateNotice", in: try rules.source("Updates.swift"))
+        XCTAssertTrue(body.contains("guard !first else { return true }"))
+        XCTAssertTrue(body.contains("UpdateSafety.shouldShowAccessibilityNotice"))
+        // No blocking dialog after an update: the panel shows the notice.
+        XCTAssertFalse(try rules.source("Updates.swift").contains("runModal"))
     }
 }
